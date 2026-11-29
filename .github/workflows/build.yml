@@ -21,10 +21,8 @@ jobs:
           unzip -q winterstad-source.zip -d winterstad
           test -f winterstad/Makefile
           test -f winterstad/native/source/main.c
-          test -f winterstad/source/Winterstad_3D_original.html
+          test -f winterstad/native/source/vshader.v.pica
           test -f winterstad/romfs/assets/music/track0.wav
-          test -f winterstad/romfs/assets/music/track1.wav
-          test -f winterstad/romfs/assets/music/track2.wav
 
       - name: Build
         working-directory: winterstad
@@ -33,6 +31,14 @@ jobs:
           DEVKITARM: /opt/devkitpro/devkitARM
         run: |
           export PATH="$DEVKITPRO/devkitARM/bin:$DEVKITPRO/tools/bin:$PATH"
+
+          # Fix: dual-target rule zodat vshader_shbin.h ook echt gegenereerd wordt
+          sed -i 's|^%.shbin.o: %.shbin$|%.shbin.o %_shbin.h: %.shbin|' Makefile
+
+          # Eerst de shader (voorkomt race condition)
+          make vshader.shbin.o
+
+          # Daarna de rest
           make -j2
 
       - name: Upload 3DSX

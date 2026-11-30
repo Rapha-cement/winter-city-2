@@ -20,7 +20,212 @@ jobs:
           mkdir winterstad
           unzip -q winterstad-source.zip -d winterstad
           test -f winterstad/native/source/main.c
-          test -f winterstad/native/source/vshader.v.pica
+          test -f winterstad/romfs/assets/s_face.png
+          test -f winterstad/romfs/assets/d_face.png
+
+      - name: Convert character PNGs to t3x
+        working-directory: winterstad
+        run: |
+          export PATH="/opt/devkitpro/tools/bin:$PATH"
+          cd romfs/assets
+          for f in s_face s_torso s_leg s_boot d_face d_torso d_leg d_boot rd_head rd_torso; do
+            if [ -f "${f}.png" ]; then
+              echo "tex3ds ${f}.png"
+              tex3ds -z auto -o "${f}.t3x" "${f}.png" || tex3ds -o "${f}.t3x" "${f}.png"
+            fi
+          done
+          ls -la *.t3x
+
+      - name: Patch main.c to use character sprites
+        working-directory: winterstad
+        run: |
+          python3 << 'PY'
+          from pathlib import Path
+          p = Path("native/source/main.c")
+          src = p.read_text()
+
+          old_globals = "static MusicState music = {0};"
+          new_globals = """static MusicState music = {0};
+
+          static C2D_SpriteSheet sheet_s_face, sheet_s_torso, sheet_s_leg, sheet_s_boot;
+          static C2D_SpriteSheet sheet_d_face, sheet_d_torso, sheet_d_leg, sheet_d_boot;
+          static C2D_SpriteSheet sheet_rd_head, sheet_rd_torso;
+          static int spritesLoaded = 0;
+          """
+          if old_globals not in src:
+              raise SystemExit("globals anchor missing")
+          src = src.replace(old_globals, new_globals, 1)
+
+          old_draw = """static void drawPlayer(const C3D_Mtx* view){
+              u32 red=rgb(198,20,28), blue=rgb(29,79,184), black=rgb(24,24,24), white=rgb(245,245,245);
+              float x=player.x,z=player.z,y=player.y;
+              u32 body=hero?red:red;
+              drawCube(view,x,y+0.65f,z,.3f,.6f,.3f,hero?black:red);
+              drawCube(view,x,y+1.65f,z,.6f,.6f,.3f,hero?red:blue);
+              drawCube(view,x,y+2.35f,z,.4f,.4f,.4f,hero?black:red);
+              drawCube(view,x-.48f,y+1.55f,z,.3f,.6f,.3f,hero?black:red);
+              drawCube(view,x+.48f,y+1.55f,z,.3f,.6f,.3f,hero?black:red);
+              drawCube(view,x-.22f,y+.05f,z,.3f,.55f,.3f,hero?black:red);
+              drawCube(view,x+.22f,y+.05f,z,.3f,.55f,.3f,hero?black:red);
+              if(hero==0 && attackTimer>0){
+                  float fx=sinf(yaw),fz=cosf(yaw);
+                  for(int i=1;i<5;i++) drawCube(view,x+fx*i*1.2f,y+1.5f,z+fz*i*1.2f,.04f,.04f,.5f,white);
+              }
+              if(hero==1 && attackTimer>0){
+                  float fx=sinf(yaw),fz=cosf(yaw);
+                  drawCube(view,x+fx*1.5f,y+1.3f,z+fz*1.5f,.08f,.08f,1.0f,white);
+                  drawCube(view,x+fx*1.1f,y+1.3f,z+fz*1.1f,.14f,.08f,.18f,rgb(212,160,23));
+              }
+          }"""
+
+          new_draw = r'''static void loadSprites(void){
+              sheet_s_face  = C2D_SpriteSheetLoad("romfs:/assets/s_face.t3x");
+              sheet_s_torso = C2D_SpriteSheetLoad("romfs:/assets/s_torso.t3x");
+              sheet_s_leg   = C2D_SpriteSheetLoad("romfs:/assets/s_leg.t3x");
+              sheet_s_boot  = C2D_SpriteSheetLoad("romfs:/assets/s_boot.t3x");
+              sheet_d_face  = C2D_SpriteSheetLoad("romfs:/assets/d_face.t3x");
+              sheet_d_torso = C2D_SpriteSheetLoad("romfs:/assets/d_torso.t3x");
+              sheet_d_leg   = C2D_SpriteSheetLoad("romfs:/assets/d_leg.t3x");
+              sheet_d_boot  = C2D_SpriteSheetLoad("romfs:/assets/d_boot.t3x");
+              sheet_rd_head = C2D_SpriteSheetLoad("romfs:/assets/rd_head.t3x");
+              sheet_rd_torso= C2D_SpriteSheetLoad("romfs:/assets/rd_torso.t3x");
+              spritesLoaded = (sheet_s_face && sheet_s_torso && (sheet_d_face || sheet_rd_head)) ? 1 : 0;
+          }
+
+          static int projectToScreen(const C3D_Mtx* view, float x, float y, float z,
+                                     float* sx, float* sy, float* sc){
+              C3D_Mtx mvp;
+              Mtx_Multiply(&mvp, &projection, view);
+              C3D_FVec p = Mtx_MultiplyFVecH(&mvp, (C3D_FVec){x, y, z, 1.0f});
+              if(p.w < 0.15f) return 0;
+              float inv = 1.0f / p.w;
+              float ndcx = p.x * inv, ndcy = p.y * inv, ndcz = p.z * inv;
+              if(ndcz < -1.2f || ndcz > 1.2f) return 0;
+              *sx = (ndcx * 0.5f + 0.5f) * TOP_W;
+              *sy = (0.5f - ndcy * 0.5f) * TOP_H;
+              float dist = sqrtf((x-player.x)*(x-player.x)+(y-player.y)*(y-player.y)+(z-player.z)*(z-player.z));
+              if(dist < 0.5f) dist = 0.5f;
+              *sc = 55.0f / dist;
+              if(*sc < 0.25f) *sc = 0.25f;
+              if(*sc > 2.8f) *sc = 2.8f;
+              return 1;
+          }
+
+          static void drawImg(C2D_SpriteSheet sh, float x, float y, float sc, float depth){
+              if(!sh) return;
+              C2D_Image img = C2D_SpriteSheetGetImage(sh, 0);
+              if(!img.tex) return;
+              float w = img.subtex->width * sc;
+              float h = img.subtex->height * sc;
+              C2D_DrawImageAt(img, x - w*0.5f, y - h, depth, NULL, sc, sc);
+          }
+
+          static void drawPlayerSprites(const C3D_Mtx* view){
+              float sx, sy, sc;
+              if(!projectToScreen(view, player.x, player.y + 1.2f, player.z, &sx, &sy, &sc))
+                  return;
+              float legSc  = sc * 0.55f;
+              float bodySc = sc * 0.70f;
+              float headSc = sc * 0.85f;
+              float y = sy;
+              if(hero == 0){
+                  drawImg(sheet_s_boot,  sx - 10*sc, y,           legSc,  0.4f);
+                  drawImg(sheet_s_boot,  sx + 10*sc, y,           legSc,  0.4f);
+                  drawImg(sheet_s_leg,   sx - 8*sc,  y - 18*sc,   legSc,  0.41f);
+                  drawImg(sheet_s_leg,   sx + 8*sc,  y - 18*sc,   legSc,  0.41f);
+                  drawImg(sheet_s_torso, sx,         y - 48*sc,   bodySc, 0.42f);
+                  drawImg(sheet_s_face,  sx,         y - 78*sc,   headSc, 0.43f);
+              } else {
+                  C2D_SpriteSheet face = sheet_d_face ? sheet_d_face : sheet_rd_head;
+                  C2D_SpriteSheet torso = sheet_d_torso ? sheet_d_torso : sheet_rd_torso;
+                  drawImg(sheet_d_boot,  sx - 10*sc, y,           legSc,  0.4f);
+                  drawImg(sheet_d_boot,  sx + 10*sc, y,           legSc,  0.4f);
+                  drawImg(sheet_d_leg,   sx - 8*sc,  y - 20*sc,   legSc,  0.41f);
+                  drawImg(sheet_d_leg,   sx + 8*sc,  y - 20*sc,   legSc,  0.41f);
+                  drawImg(torso,         sx,         y - 52*sc,   bodySc, 0.42f);
+                  drawImg(face,          sx,         y - 82*sc,   headSc, 0.43f);
+              }
+              if(attackTimer > 0){
+                  u32 white = rgb(255,255,255);
+                  C2D_DrawRectSolid(sx + 20*sc, sy - 60*sc, 0.45f, 30*sc, 6*sc, white);
+              }
+          }
+
+          static void drawPlayer(const C3D_Mtx* view){
+              if(!spritesLoaded){
+                  u32 red=rgb(198,20,28), blue=rgb(29,79,184), black=rgb(24,24,24), white=rgb(245,245,245);
+                  float x=player.x,z=player.z,y=player.y;
+                  drawCube(view,x,y+0.65f,z,.3f,.6f,.3f,hero?black:red);
+                  drawCube(view,x,y+1.65f,z,.6f,.6f,.3f,hero?red:blue);
+                  drawCube(view,x,y+2.35f,z,.4f,.4f,.4f,hero?black:red);
+                  drawCube(view,x-.48f,y+1.55f,z,.3f,.6f,.3f,hero?black:red);
+                  drawCube(view,x+.48f,y+1.55f,z,.3f,.6f,.3f,hero?black:red);
+                  drawCube(view,x-.22f,y+.05f,z,.3f,.55f,.3f,hero?black:red);
+                  drawCube(view,x+.22f,y+.05f,z,.3f,.55f,.3f,hero?black:red);
+                  if(hero==0 && attackTimer>0){
+                      float fx=sinf(yaw),fz=cosf(yaw);
+                      for(int i=1;i<5;i++) drawCube(view,x+fx*i*1.2f,y+1.5f,z+fz*i*1.2f,.04f,.04f,.5f,white);
+                  }
+                  if(hero==1 && attackTimer>0){
+                      float fx=sinf(yaw),fz=cosf(yaw);
+                      drawCube(view,x+fx*1.5f,y+1.3f,z+fz*1.5f,.08f,.08f,1.0f,white);
+                      drawCube(view,x+fx*1.1f,y+1.3f,z+fz*1.1f,.14f,.08f,.18f,rgb(212,160,23));
+                  }
+              }
+          }
+          '''
+
+          if old_draw not in src:
+              raise SystemExit("drawPlayer block missing - zip main.c changed?")
+          src = src.replace(old_draw, new_draw, 1)
+
+          old_top = """static void drawTop3D(void){
+              C3D_FrameDrawOn(topTarget);
+              C3D_RenderTargetClear(topTarget,C3D_CLEAR_ALL,CLEAR_COLOR,0);
+              Mtx_PerspTilt(&projection,C3D_AngleFromDegrees(62),C3D_AspectRatioTop,.1f,400.0f,true);
+              C3D_Mtx view;
+              V3 eye=v3(player.x+sinf(yaw)*9,player.y+3.0f+sinf(pitch)*4,player.z+cosf(yaw)*9);
+              V3 target=v3(player.x,player.y+1.5f,player.z);
+              Mtx_LookAt(&view,FVec3_New(eye.x,eye.y,eye.z),FVec3_New(target.x,target.y,target.z),FVec3_New(0,1,0),true);
+              drawWorld(&view);
+              drawPlayer(&view);
+          }"""
+
+          new_top = """static void drawTop3D(void){
+              C3D_FrameDrawOn(topTarget);
+              C3D_RenderTargetClear(topTarget,C3D_CLEAR_ALL,CLEAR_COLOR,0);
+              Mtx_PerspTilt(&projection,C3D_AngleFromDegrees(62),C3D_AspectRatioTop,.1f,400.0f,true);
+              C3D_Mtx view;
+              V3 eye=v3(player.x+sinf(yaw)*9,player.y+3.0f+sinf(pitch)*4,player.z+cosf(yaw)*9);
+              V3 target=v3(player.x,player.y+1.5f,player.z);
+              Mtx_LookAt(&view,FVec3_New(eye.x,eye.y,eye.z),FVec3_New(target.x,target.y,target.z),FVec3_New(0,1,0),true);
+              drawWorld(&view);
+              drawPlayer(&view);
+              if(spritesLoaded){
+                  C2D_Prepare();
+                  C2D_SceneBegin(topTarget);
+                  drawPlayerSprites(&view);
+              }
+          }"""
+
+          if old_top not in src:
+              raise SystemExit("drawTop3D missing")
+          src = src.replace(old_top, new_top, 1)
+
+          old_init = """    initShader();
+              buildCity();
+              musicLoad(0);"""
+          new_init = """    initShader();
+              buildCity();
+              loadSprites();
+              musicLoad(0);"""
+          if old_init not in src:
+              raise SystemExit("main init missing")
+          src = src.replace(old_init, new_init, 1)
+
+          p.write_text(src)
+          print("main.c patched OK, lines:", len(src.splitlines()))
+          PY
 
       - name: Fix Makefile
         working-directory: winterstad
@@ -53,28 +258,23 @@ jobs:
           $(BUILD):
           	mkdir -p $(BUILD) output
 
-          # Compile shader
           $(BUILD)/vshader.shbin: native/source/vshader.v.pica | $(BUILD)
           	picasso -o $@ $<
 
           $(BUILD)/vshader.shbin.o $(BUILD)/vshader_shbin.h: $(BUILD)/vshader.shbin
           	cd $(BUILD) && bin2s -a 4 -H vshader_shbin.h vshader.shbin | arm-none-eabi-as -o vshader.shbin.o
 
-          # Compile main
           $(BUILD)/main.o: native/source/main.c $(BUILD)/vshader_shbin.h | $(BUILD)
           	$(CC) $(CFLAGS) -c $< -o $@
 
-          # Link
           $(OUTPUT).elf: $(BUILD)/main.o $(BUILD)/vshader.shbin.o | $(BUILD)
           	$(CC) $(LDFLAGS) $^ $(LIBPATHS) $(LIBS) -o $@
 
-          # Make minimal SMDH (no real icon needed)
           $(OUTPUT).smdh: | $(BUILD)
           	smdhtool --create "Winterstad" "Native 3DS port of Winterstad" "Rapha-cement" /dev/null $@ || \
           	smdhtool --create "Winterstad" "Native 3DS port of Winterstad" "Rapha-cement" $(DEVKITPRO)/libctru/default_icon.png $@ || \
           	touch $@
 
-          # Final 3dsx
           $(OUTPUT).3dsx: $(OUTPUT).elf $(OUTPUT).smdh
           	3dsxtool $< $@ --smdh=$(OUTPUT).smdh --romfs=$(ROMFS)
           	@echo "=== SUCCESS: $(OUTPUT).3dsx created ==="

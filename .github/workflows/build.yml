@@ -19,7 +19,6 @@ jobs:
           rm -rf winterstad
           mkdir winterstad
           unzip -q winterstad-source.zip -d winterstad
-          test -f winterstad/Makefile
           test -f winterstad/native/source/main.c
           test -f winterstad/native/source/vshader.v.pica
 
@@ -27,142 +26,62 @@ jobs:
         working-directory: winterstad
         run: |
           cat > Makefile << 'MAKEFILE_EOF'
-          #---------------------------------------------------------------------------------
-          .SUFFIXES:
-          #---------------------------------------------------------------------------------
-
           ifeq ($(strip $(DEVKITARM)),)
-          $(error "Please set DEVKITARM in your environment.")
+          $(error "DEVKITARM not set")
           endif
 
-          TOPDIR ?= $(CURDIR)
           include $(DEVKITARM)/3ds_rules
 
-          #---------------------------------------------------------------------------------
-          TARGET		:=	winterstad
-          BUILD		:=	build
-          SOURCES		:=	native/source
-          DATA		:=
-          INCLUDES	:=	native/include
-          GRAPHICS	:=
-          GFXBUILD	:=	$(BUILD)
-          ROMFS		:=	romfs
-          NO_SMDH		:=	1
+          TARGET   := winterstad
+          BUILD    := build
+          SOURCES  := native/source
+          ROMFS    := romfs
+          OUTPUT   := output/$(TARGET)
 
-          #---------------------------------------------------------------------------------
-          ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
-
-          CFLAGS	:=	-g -Wall -O2 -mword-relocations \
-          			-ffunction-sections \
-          			$(ARCH)
-
-          CFLAGS	+=	$(INCLUDE) -D__3DS__
-
-          CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions -std=gnu++11
-
-          ASFLAGS	:=	-g $(ARCH)
-          LDFLAGS	=	-specs=3dsx.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
-
-          LIBS	:= -lcitro2d -lcitro3d -lctru -lm
-
-          #---------------------------------------------------------------------------------
-          LIBDIRS	:= $(CTRULIB) $(PORTLIBS) $(DEVKITPRO)/libctru $(DEVKITPRO)/citro3d $(DEVKITPRO)/citro2d
-
-
-          #---------------------------------------------------------------------------------
-          ifneq ($(BUILD),$(notdir $(CURDIR)))
-          #---------------------------------------------------------------------------------
-
-          export OUTPUT	:=	$(CURDIR)/output/$(TARGET)
-          export TOPDIR	:=	$(CURDIR)
-
-          export VPATH	:=	$(foreach dir,$(SOURCES),$(CURDIR)/$(dir)) \
-          			$(foreach dir,$(GRAPHICS),$(CURDIR)/$(dir)) \
-          			$(foreach dir,$(DATA),$(CURDIR)/$(dir))
-
-          export DEPSDIR	:=	$(CURDIR)/$(BUILD)
-
-          CFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.c)))
-          CPPFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.cpp)))
-          SFILES		:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.s)))
-          PICAFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.v.pica)))
-          SHLISTFILES	:=	$(foreach dir,$(SOURCES),$(notdir $(wildcard $(dir)/*.shlist)))
-          GFXFILES	:=	$(foreach dir,$(GRAPHICS),$(notdir $(wildcard $(dir)/*.t3s)))
-          FONTFILES	:=	$(foreach dir,$(GRAPHICS),$(notdir $(wildcard $(dir)/*.ttf)))
-          BINFILES	:=	$(foreach dir,$(DATA),$(notdir $(wildcard $(dir)/*.*)))
-
-          ifeq ($(strip $(CPPFILES)),)
-          	export LD	:=	$(CC)
-          else
-          	export LD	:=	$(CXX)
-          endif
-
-          export OFILES_SOURCES 	:=	$(CPPFILES:.cpp=.o) $(CFILES:.c=.o) $(SFILES:.s=.o)
-
-          export OFILES_BIN	:=	$(addsuffix .o,$(BINFILES)) \
-          			$(PICAFILES:.v.pica=.shbin.o) $(SHLISTFILES:.shlist=.shbin.o) \
-          			$(addsuffix .o,$(GFXFILES)) $(addsuffix .o,$(FONTFILES))
-
-          export OFILES := $(OFILES_BIN) $(OFILES_SOURCES)
-
-          export HFILES	:=	$(PICAFILES:.v.pica=_shbin.h) $(SHLISTFILES:.shlist=_shbin.h) \
-          			$(addsuffix .h,$(subst .,_,$(BINFILES))) \
-          			$(GFXFILES:.t3s=.h) $(FONTFILES:.ttf=.h)
-
-          export INCLUDE	:=	$(foreach dir,$(INCLUDES),-I$(CURDIR)/$(dir)) \
-          			$(foreach dir,$(LIBDIRS),-I$(dir)/include) \
-          			-I$(CURDIR)/$(BUILD)
-
-          export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
-
-          # Force no SMDH
-          export _3DSXDEPS :=
-          export _3DSXFLAGS := --romfs=$(CURDIR)/$(ROMFS)
+          ARCH     := -march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
+          CFLAGS   := -g -Wall -O2 -mword-relocations -ffunction-sections $(ARCH) -D__3DS__
+          CFLAGS   += -I$(DEVKITPRO)/libctru/include -I$(DEVKITPRO)/citro3d/include -I$(DEVKITPRO)/citro2d/include
+          CFLAGS   += -I$(CURDIR)/$(BUILD)
+          LDFLAGS  := -specs=3dsx.specs -g $(ARCH)
+          LIBS     := -lcitro2d -lcitro3d -lctru -lm
+          LIBPATHS := -L$(DEVKITPRO)/libctru/lib -L$(DEVKITPRO)/citro3d/lib -L$(DEVKITPRO)/citro2d/lib
 
           .PHONY: all clean
 
-          all: $(BUILD)
-          	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
-
-          $(BUILD):
-          	@mkdir -p $@
-          	@mkdir -p $(dir $(OUTPUT))
-
-          clean:
-          	@echo clean ...
-          	@rm -fr $(BUILD) output
-
-          #---------------------------------------------------------------------------------
-          else
-          #---------------------------------------------------------------------------------
-
-          .PHONY: all
-
           all: $(OUTPUT).3dsx
 
-          $(OUTPUT).3dsx: $(OUTPUT).elf
-          	@echo "built ... $(notdir $@)"
-          	@3dsxtool $< $@ $(_3DSXFLAGS)
+          $(BUILD):
+          	mkdir -p $(BUILD) output
 
-          $(OUTPUT).elf: $(OFILES)
-          	@echo "linking ... $(notdir $@)"
-          	@$(LD) $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
+          # Compile shader
+          $(BUILD)/vshader.shbin: native/source/vshader.v.pica | $(BUILD)
+          	picasso -o $@ $<
 
-          %.bin.o %_bin.h : %.bin
-          	@echo $(notdir $<)
-          	@$(bin2o)
+          $(BUILD)/vshader.shbin.o $(BUILD)/vshader_shbin.h: $(BUILD)/vshader.shbin
+          	cd $(BUILD) && bin2s -a 4 -H vshader_shbin.h vshader.shbin | arm-none-eabi-as -o vshader.shbin.o
 
-          .PRECIOUS : %.shbin
+          # Compile main
+          $(BUILD)/main.o: native/source/main.c $(BUILD)/vshader_shbin.h | $(BUILD)
+          	$(CC) $(CFLAGS) -c $< -o $@
 
-          %.shbin.o %_shbin.h : %.shbin
-          	@echo $(notdir $<)
-          	@$(bin2o)
+          # Link
+          $(OUTPUT).elf: $(BUILD)/main.o $(BUILD)/vshader.shbin.o | $(BUILD)
+          	$(CC) $(LDFLAGS) $^ $(LIBPATHS) $(LIBS) -o $@
 
-          -include $(DEPSDIR)/*.d
+          # Make minimal SMDH (no real icon needed)
+          $(OUTPUT).smdh: | $(BUILD)
+          	smdhtool --create "Winterstad" "Native 3DS port of Winterstad" "Rapha-cement" /dev/null $@ || \
+          	smdhtool --create "Winterstad" "Native 3DS port of Winterstad" "Rapha-cement" $(DEVKITPRO)/libctru/default_icon.png $@ || \
+          	touch $@
 
-          #---------------------------------------------------------------------------------------
-          endif
-          #---------------------------------------------------------------------------------------
+          # Final 3dsx
+          $(OUTPUT).3dsx: $(OUTPUT).elf $(OUTPUT).smdh
+          	3dsxtool $< $@ --smdh=$(OUTPUT).smdh --romfs=$(ROMFS)
+          	@echo "=== SUCCESS: $(OUTPUT).3dsx created ==="
+          	ls -la $@
+
+          clean:
+          	rm -rf $(BUILD) output
           MAKEFILE_EOF
 
       - name: Build
@@ -174,14 +93,9 @@ jobs:
           export PATH="$DEVKITPRO/devkitARM/bin:$DEVKITPRO/tools/bin:$PATH"
           make
 
-      - name: Check output
-        run: |
-          ls -la winterstad/output/ || true
-          test -f winterstad/output/winterstad.3dsx
-          echo "3DSX successfully built!"
-
       - name: Upload 3DSX
         uses: actions/upload-artifact@v4
         with:
           name: winterstad-3dsx
           path: winterstad/output/winterstad.3dsx
+          if-no-files-found: error

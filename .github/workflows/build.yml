@@ -32,7 +32,7 @@ jobs:
           #---------------------------------------------------------------------------------
 
           ifeq ($(strip $(DEVKITARM)),)
-          $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>devkitARM")
+          $(error "Please set DEVKITARM in your environment.")
           endif
 
           TOPDIR ?= $(CURDIR)
@@ -47,6 +47,7 @@ jobs:
           GRAPHICS	:=
           GFXBUILD	:=	$(BUILD)
           ROMFS		:=	romfs
+          NO_SMDH		:=	1
 
           #---------------------------------------------------------------------------------
           ARCH	:=	-march=armv6k -mtune=mpcore -mfloat-abi=hard -mtp=soft
@@ -116,19 +117,6 @@ jobs:
 
           export _3DSXDEPS	:=	$(if $(NO_SMDH),,$(OUTPUT).smdh)
 
-          ifeq ($(strip $(ICON)),)
-          	icons := $(wildcard *.png)
-          	ifneq (,$(findstring $(TARGET).png,$(icons)))
-          		export APP_ICON := $(TOPDIR)/$(TARGET).png
-          	else
-          		ifneq (,$(findstring icon.png,$(icons)))
-          			export APP_ICON := $(TOPDIR)/icon.png
-          		endif
-          	endif
-          else
-          	export APP_ICON := $(TOPDIR)/$(ICON)
-          endif
-
           ifeq ($(strip $(NO_SMDH)),)
           	export _3DSXFLAGS += --smdh=$(CURDIR)/$(TARGET).smdh
           endif
@@ -182,10 +170,11 @@ jobs:
           DEVKITARM: /opt/devkitpro/devkitARM
         run: |
           export PATH="$DEVKITPRO/devkitARM/bin:$DEVKITPRO/tools/bin:$PATH"
-          make -j2
+          make
 
       - name: Upload 3DSX
         uses: actions/upload-artifact@v4
         with:
           name: winterstad-3dsx
           path: winterstad/output/winterstad.3dsx
+          if-no-files-found: error

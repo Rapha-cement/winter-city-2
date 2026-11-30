@@ -115,42 +115,44 @@ jobs:
 
           export LIBPATHS	:=	$(foreach dir,$(LIBDIRS),-L$(dir)/lib)
 
-          export _3DSXDEPS	:=	$(if $(NO_SMDH),,$(OUTPUT).smdh)
-
-          ifeq ($(strip $(NO_SMDH)),)
-          	export _3DSXFLAGS += --smdh=$(CURDIR)/$(TARGET).smdh
-          endif
-
-          ifneq ($(ROMFS),)
-          	export _3DSXFLAGS += --romfs=$(CURDIR)/$(ROMFS)
-          endif
+          # Force no SMDH
+          export _3DSXDEPS :=
+          export _3DSXFLAGS := --romfs=$(CURDIR)/$(ROMFS)
 
           .PHONY: all clean
 
-          all: $(BUILD) $(OUTPUT).3dsx
+          all: $(BUILD)
+          	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
           $(BUILD):
           	@mkdir -p $@
           	@mkdir -p $(dir $(OUTPUT))
-          	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
           clean:
           	@echo clean ...
-          	@rm -fr $(BUILD) output $(TARGET).3dsx $(TARGET).smdh $(TARGET).elf
+          	@rm -fr $(BUILD) output
 
           #---------------------------------------------------------------------------------
           else
           #---------------------------------------------------------------------------------
 
-          $(OUTPUT).3dsx	:	$(OUTPUT).elf $(_3DSXDEPS)
+          .PHONY: all
 
-          $(OUTPUT).elf	:	$(OFILES)
+          all: $(OUTPUT).3dsx
 
-          %.bin.o	%_bin.h :	%.bin
+          $(OUTPUT).3dsx: $(OUTPUT).elf
+          	@echo "built ... $(notdir $@)"
+          	@3dsxtool $< $@ $(_3DSXFLAGS)
+
+          $(OUTPUT).elf: $(OFILES)
+          	@echo "linking ... $(notdir $@)"
+          	@$(LD) $(LDFLAGS) $(OFILES) $(LIBPATHS) $(LIBS) -o $@
+
+          %.bin.o %_bin.h : %.bin
           	@echo $(notdir $<)
           	@$(bin2o)
 
-          .PRECIOUS	:	%.shbin
+          .PRECIOUS : %.shbin
 
           %.shbin.o %_shbin.h : %.shbin
           	@echo $(notdir $<)
@@ -172,9 +174,14 @@ jobs:
           export PATH="$DEVKITPRO/devkitARM/bin:$DEVKITPRO/tools/bin:$PATH"
           make
 
+      - name: Check output
+        run: |
+          ls -la winterstad/output/ || true
+          test -f winterstad/output/winterstad.3dsx
+          echo "3DSX successfully built!"
+
       - name: Upload 3DSX
         uses: actions/upload-artifact@v4
         with:
           name: winterstad-3dsx
           path: winterstad/output/winterstad.3dsx
-          if-no-files-found: error
